@@ -1,6 +1,6 @@
 {
   "name": "magpie-plugin-jarvisai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "贾维斯公益站（jarvisai.to）独立 Magpie / Agent2API 提供商插件：浏览器与网页令牌登录、API 密钥选择、多账号、余额与用量、每日签到与自动开补给箱、Codex Responses 网关",
   "type": "module",
   "main": "./index.mjs",
