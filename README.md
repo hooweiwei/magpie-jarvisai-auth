@@ -1,6 +1,6 @@
-# 贾维斯公益站 · Magpie / Agent2API 插件
+# 贾维斯公益站 · Magpie 插件（magpie-jarvisai-auth）
 
-[jarvisai.to](https://jarvisai.to/register?aff=4ZLDWGNA83Q3)（贾维斯公益站）的独立 Magpie 脚本插件，兼容 Agent2API 的「提供商插件」搜索安装与远程安装。
+[jarvisai.to](https://jarvisai.to/register?aff=4ZLDWGNA83Q3)（贾维斯公益站）的独立 Magpie 插件，兼容 Agent2API 的「提供商插件」搜索安装与远程安装。
 
 - 浏览器一键登录（自带临时 Chrome/Edge，自动处理 Turnstile 与 OAuth）
 - 网页令牌登录（`auth_token` / `refresh_token`，自动续期）
@@ -14,13 +14,13 @@
 在 Agent2API 的「提供商插件」搜索 **贾维斯公益站** 安装，或使用 GitHub 仓库地址安装：
 
 ```text
-sudojia/magpie-plugin-jarvisai
+hooweiwei/magpie-plugin-jarvisai
 ```
 
 也可粘贴完整地址：
 
 ```text
-https://github.com/sudojia/magpie-plugin-jarvisai
+https://github.com/hooweiwei/magpie-plugin-jarvisai
 ```
 
 本地开发时可直接导入本目录，无需打包。

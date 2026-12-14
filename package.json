@@ -1,5 +1,5 @@
 {
-  "name": "magpie-plugin-jarvisai",
+  "name": "magpie-jarvisai-auth",
   "version": "0.2.0",
   "description": "贾维斯公益站（jarvisai.to）独立 Magpie / Agent2API 提供商插件：浏览器与网页令牌登录、API 密钥选择、多账号、余额与用量、每日签到与自动开补给箱、Codex Responses 网关",
   "type": "module",
@@ -26,11 +26,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sudojia/magpie-plugin-jarvisai.git"
+    "url": "git+https://github.com/hooweiwei/magpie-plugin-jarvisai.git"
   },
-  "homepage": "https://github.com/sudojia/magpie-plugin-jarvisai#readme",
+  "homepage": "https://github.com/hooweiwei/magpie-plugin-jarvisai#readme",
   "bugs": {
-    "url": "https://github.com/sudojia/magpie-plugin-jarvisai/issues"
+    "url": "https://github.com/hooweiwei/magpie-plugin-jarvisai/issues"
   },
   "scripts": {
     "test": "node --test test/jarvisai.test.mjs"
