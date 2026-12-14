@@ -57,7 +57,7 @@ test("manifest and module exports satisfy Agent2API / Magpie loader contract", (
   assert.equal(pkg.main, "./index.mjs")
   assert.equal(pkg.exports["."], "./index.mjs")
   assert.equal(pkg.magpie.name, "贾维斯公益站")
-  assert.match(pkg.magpie.icon, /^data:image\/svg\+xml;base64,/)
+  assert.match(pkg.magpie.icon, /^data:image\/png;base64,/)
   assert.equal(typeof pkg.magpie.summary, "object")
   assert.ok(pkg.magpie.summary.zh.length > 0)
   assert.ok(pkg.magpie.summary.en.length > 0)
@@ -72,11 +72,12 @@ test("manifest and module exports satisfy Agent2API / Magpie loader contract", (
   assert.deepEqual(exportedFns, [JarvisAiPlugin])
 })
 
-test("icon data URI byte-for-byte matches icon.svg", () => {
+test("icon data URI byte-for-byte matches icon.png", () => {
   const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"))
-  const svg = readFileSync(resolve(ROOT, "icon.svg"), "utf8")
-  const decoded = Buffer.from(pkg.magpie.icon.split(",")[1], "base64").toString("utf8")
-  assert.equal(decoded.trim(), svg.trim())
+  const png = readFileSync(resolve(ROOT, "icon.png"))
+  assert.match(pkg.magpie.icon, /^data:image\/png;base64,/)
+  const decoded = Buffer.from(pkg.magpie.icon.split(",")[1], "base64")
+  assert.deepEqual(decoded, png)
 })
 
 test("plugin exposes gateway config, seeded models and auth options", async () => {
