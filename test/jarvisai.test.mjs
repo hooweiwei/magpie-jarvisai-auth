@@ -908,6 +908,134 @@ test("models falls back to info.models when the gateway rejects the key", async 
   assert.deepEqual(models, info.models)
 })
 
+// ---------------- auto key creation ----------------
+
+test("pickCodexGroup prefers the OpenAI Codex group and skips image groups", () => {
+  const groups = [
+    { id: 1, name: "GPT 生图", platform: "openai" },
+    { id: 2, name: "Claude 满血", platform: "anthropic" },
+    { id: 3, name: "Codex (GPT)", platform: "openai" },
+    { id: 4, name: "GPT 备用", platform: "openai" },
+  ]
+  assert.equal(_internal.pickCodexGroup(groups).id, 3)
+  assert.equal(_internal.isCodexGroup(groups[0]), false)
+  assert.equal(_internal.isCodexGroup(groups[1]), false)
+  assert.equal(_internal.isCodexGroup(groups[2]), true)
+  assert.equal(_internal.pickCodexGroup([]), null)
+})
+
+test("pickCodexGroup falls back to a GPT group when Codex is absent", () => {
+  const groups = [
+    { id: 5, name: "GPT 全模型", platform: "openai" },
+    { id: 6, name: "Codex 已停用", platform: "openai", status: "disabled" },
+  ]
+  assert.equal(_internal.pickCodexGroup(groups).id, 5)
+})
+
+test("web token sign-in auto-creates a Codex key when none exists", async (t) => {
+  const origFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = origFetch
+  })
+
+  let createdWith = null
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url))
+    if (u.pathname === "/api/v1/auth/me") {
+      return jsonResponse({ code: 0, data: { id: 42, email: "user@example.com" } })
+    }
+    if (u.pathname === "/api/v1/keys" && (!init?.method || init.method === "GET")) {
+      return jsonResponse({ code: 0, data: { items: [] } })
+    }
+    if (u.pathname === "/api/v1/groups/available") {
+      return jsonResponse({
+        code: 0,
+        data: {
+          items: [
+            { id: 1, name: "GPT 生图", platform: "openai" },
+            { id: 3, name: "Codex (GPT)", platform: "openai" },
+          ],
+        },
+      })
+    }
+    if (u.pathname === "/api/v1/keys" && init?.method === "POST") {
+      createdWith = JSON.parse(String(init.body))
+      return jsonResponse({
+        code: 0,
+        data: { id: 77, name: createdWith.name, key: "sk-created-abc", status: "active" },
+      })
+    }
+    throw new Error(`Unexpected fetch: ${u.href}`)
+  }
+
+  const plugin = await JarvisAiPlugin(makeMockInput())
+  const res = await plugin.auth.methods[1].authorize({ accessToken: "jwt-1" })
+  assert.equal(res.type, "success")
+  assert.equal(res.key, "sk-created-abc")
+  assert.equal(createdWith.group_id, 3)
+  assert.equal(res.metadata.apiKeyId, "77")
+  assert.equal(res.metadata.groupId, 3)
+  assert.equal(res.metadata.groupName, "Codex (GPT)")
+})
+
+test("web token sign-in reports a clear error when auto-create cannot find a Codex group", async (t) => {
+  const origFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = origFetch
+  })
+
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url))
+    if (u.pathname === "/api/v1/auth/me") {
+      return jsonResponse({ code: 0, data: { id: 42, email: "user@example.com" } })
+    }
+    if (u.pathname === "/api/v1/keys") return jsonResponse({ code: 0, data: { items: [] } })
+    if (u.pathname === "/api/v1/groups/available") return jsonResponse({ code: 0, data: { items: [] } })
+    throw new Error(`Unexpected fetch: ${u.href}`)
+  }
+
+  const plugin = await JarvisAiPlugin(makeMockInput())
+  const res = await plugin.auth.methods[1].authorize({ accessToken: "jwt-1" })
+  assert.equal(res.type, "failed")
+  assert.match(res.error, /自动创建 API 密钥失败/)
+  assert.match(res.error, /没有.*Codex/)
+})
+
+test("loader self-heals a saved account that has no API key yet", async (t) => {
+  const origFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = origFetch
+  })
+
+  const saved = []
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url))
+    if (u.pathname === "/api/v1/keys" && (!init?.method || init.method === "GET")) {
+      return jsonResponse({ code: 0, data: { items: [] } })
+    }
+    if (u.pathname === "/api/v1/groups/available") {
+      return jsonResponse({ code: 0, data: { items: [{ id: 9, name: "Codex (GPT)", platform: "openai" }] } })
+    }
+    if (u.pathname === "/api/v1/keys" && init?.method === "POST") {
+      return jsonResponse({ code: 0, data: { id: 88, name: "agent2api-jarvisai", key: "sk-healed-xyz" } })
+    }
+    throw new Error(`Unexpected fetch: ${u.href}`)
+  }
+
+  const plugin = await JarvisAiPlugin(makeMockInput(saved))
+  const loader = await plugin.auth.loader(async () => ({
+    type: "oauth",
+    access: "",
+    refresh: "",
+    panelToken: "jwt-1",
+    metadata: { panelToken: "jwt-1" },
+  }))
+  assert.equal(loader.apiKey, "sk-healed-xyz")
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].metadata.apiKey, "sk-healed-xyz")
+  assert.equal(saved[0].metadata.apiKeyId, "88")
+})
+
 // ---------------- browser ----------------
 
 test("browser sign-in declares that the plugin controls the browser", async () => {

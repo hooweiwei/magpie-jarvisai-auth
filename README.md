@@ -68,7 +68,20 @@ https://github.com/sudojia/magpie-plugin-jarvisai
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `openBoxes` | `true` | 签到后自动开启账号已有的补给箱 |
-| `autoCreateKey` | `true` | 账号没有可用密钥时，在 Codex / GPT 分组自动创建一把 |
+| `autoCreateKey` | `true` | 添加账号时若没有可用密钥，自动在 Codex(GPT) / OpenAI 分组创建一把并立即启用 |
+
+### 添加账号自动创建密钥
+
+登录（浏览器或网页令牌）成功后，插件会按以下顺序处理密钥：
+
+1. 读取账号已有的 API 密钥；
+2. 有多把可用密钥 → 让你在下拉框 / 浏览器选择层中选一把；
+3. 只有一把可用密钥 → 直接使用；
+4. **没有任何可用密钥 → 自动在 Codex(GPT) 分组创建 `agent2api-jarvisai` 并立即启用**（可关闭 `autoCreateKey`）。
+
+分组选择优先 `platform=openai` 且名称含 Codex，其次任意 OpenAI / GPT 分组，并跳过生图、Claude、Gemini、embedding 等非对话分组。创建失败时登录会明确报错，不会留下「登录成功但密钥为空」的账号。
+
+站点确实没有可用分组时，错误信息会直接提示到面板手动创建。之后即使账号已保存但密钥缺失，`loader` 在首次请求时也会再尝试自动创建一次并写回凭据。
 
 ## 余额与用量
 

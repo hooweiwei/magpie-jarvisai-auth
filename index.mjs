@@ -205,7 +205,7 @@ function parseTokenInput(raw) {
 function extractList(data) {
   if (Array.isArray(data)) return data
   if (!data || typeof data !== "object") return []
-  for (const field of ["items", "list", "records", "rows", "data"]) {
+  for (const field of ["items", "list", "records", "rows", "data", "groups", "keys"]) {
     if (Array.isArray(data[field])) return data[field]
   }
   return []
@@ -418,23 +418,77 @@ async function listPanelApiKeys(panelBase, token, { signal, fetchImpl = fetch, p
   return { ok: true, keys }
 }
 
-async function createPanelApiKey(panelBase, token, { signal, fetchImpl = fetch } = {}) {
+const CODEX_GROUP_NAME = /codex|\bgpt\b|openai|responses/i
+const NON_CODEX_GROUP_NAME = /(?:image|生图|绘图|画图|claude|anthropic|gemini|embedding|rerank|whisper|tts|audio|video|sora)/i
+
+function isCodexGroup(group) {
+  if (!group || typeof group !== "object") return false
+  const id = Number(group.id)
+  if (!Number.isFinite(id) || id <= 0) return false
+  const status = str(group.status ?? group.state).toLowerCase()
+  if (status && UNAVAILABLE_KEY_STATUS.test(status)) return false
+  if (group.enabled === false || group.disabled === true) return false
+  const platform = str(group.platform).toLowerCase()
+  if (platform && platform !== "openai") return false
+  const name = str(group.name ?? group.display_name ?? group.label)
+  if (!name) return platform === "openai"
+  if (NON_CODEX_GROUP_NAME.test(name)) return false
+  return CODEX_GROUP_NAME.test(name) || platform === "openai"
+}
+
+// 在可用分组中挑选 Codex / GPT 分组：平台优先，其次名称，最后才退回第一个可用分组。
+function pickCodexGroup(groups) {
+  const list = (Array.isArray(groups) ? groups : []).filter((group) => Number(group?.id) > 0)
+  const usable = list.filter((group) => {
+    const status = str(group?.status ?? group?.state).toLowerCase()
+    return !(status && UNAVAILABLE_KEY_STATUS.test(status)) && group.enabled !== false && group.disabled !== true
+  })
+  const candidates = usable.length ? usable : []
+  return (
+    candidates.find((group) => {
+      const name = str(group?.name ?? group?.display_name ?? group?.label)
+      return str(group?.platform).toLowerCase() === "openai" && /codex/i.test(name)
+    }) ||
+    candidates.find((group) => isCodexGroup(group) && /codex/i.test(str(group?.name ?? group?.display_name ?? group?.label))) ||
+    candidates.find((group) => isCodexGroup(group)) ||
+    null
+  )
+}
+
+async function createPanelApiKey(
+  panelBase,
+  token,
+  { signal, fetchImpl = fetch, preferredGroupId = 0 } = {},
+) {
   const groupsRes = await panelRequest(panelBase, "/groups/available", {
     token,
     signal,
     fetchImpl,
   })
-  const groups = groupsRes.ok ? extractList(groupsRes.data) : []
-  const activeGroup = groups.find((group) => {
-    const status = str(group?.status).toLowerCase()
-    if (!(Number(group?.id) > 0)) return false
-    if (status && UNAVAILABLE_KEY_STATUS.test(status)) return false
-    const platform = str(group?.platform).toLowerCase()
-    const name = str(group?.name ?? group?.display_name).toLowerCase()
-    return platform === "openai" || /codex|gpt/.test(name)
-  })
+  if (!groupsRes.ok) {
+    return {
+      ok: false,
+      code: groupsRes.status,
+      message: `读取可用分组失败：${groupsRes.message || `HTTP ${groupsRes.status}`}`,
+    }
+  }
+  const groups = extractList(groupsRes.data)
+  const preferredId = Number(preferredGroupId) || 0
+  const preferredGroup =
+    preferredId > 0
+      ? groups.find((group) => Number(group?.id) === preferredId && isCodexGroup(group)) ||
+        groups.find((group) => Number(group?.id) === preferredId)
+      : null
+  const activeGroup = preferredGroup || pickCodexGroup(groups)
   const groupId = Number(activeGroup?.id) || 0
-  if (!groupId) return null
+  if (!groupId) {
+    return {
+      ok: false,
+      code: "NO_CODEX_GROUP",
+      message:
+        "账号没有任何可用的 OpenAI / Codex 分组，无法自动创建 API 密钥。请先在面板「API 密钥 → 创建密钥」手动创建。",
+    }
+  }
 
   const createRes = await panelRequest(panelBase, "/keys", {
     method: "POST",
@@ -444,20 +498,40 @@ async function createPanelApiKey(panelBase, token, { signal, fetchImpl = fetch }
     fetchImpl,
   })
   const createdKey = str(createRes.data?.key)
-  if (!createRes.ok || !createdKey.startsWith("sk-")) return null
+  if (!createRes.ok) {
+    return {
+      ok: false,
+      code: createRes.status,
+      groupId,
+      groupName: str(activeGroup?.name ?? activeGroup?.display_name ?? activeGroup?.label),
+      message: `创建 API 密钥失败：${createRes.message || `HTTP ${createRes.status}`}`,
+    }
+  }
+  if (!createdKey.startsWith("sk-")) {
+    return {
+      ok: false,
+      code: "NO_KEY_RETURNED",
+      groupId,
+      groupName: str(activeGroup?.name ?? activeGroup?.display_name ?? activeGroup?.label),
+      message: "站点的创建密钥接口没有返回可用密钥，请到面板手动创建后再登录。",
+    }
+  }
 
   return {
-    id: str(String(createRes.data?.id ?? createRes.data?.key_id ?? "")),
-    name: str(createRes.data?.name) || DEFAULT_KEY_NAME,
-    key: createdKey,
-    maskedKey: maskApiKey(createdKey),
-    groupId,
-    groupName:
-      str(activeGroup?.name ?? activeGroup?.display_name ?? activeGroup?.label) ||
-      `分组 ${groupId}`,
-    platform: str(activeGroup?.platform),
-    status: str(createRes.data?.status ?? createRes.data?.state) || "active",
-    usable: true,
+    ok: true,
+    key: {
+      id: str(String(createRes.data?.id ?? createRes.data?.key_id ?? "")),
+      name: str(createRes.data?.name) || DEFAULT_KEY_NAME,
+      key: createdKey,
+      maskedKey: maskApiKey(createdKey),
+      groupId,
+      groupName:
+        str(activeGroup?.name ?? activeGroup?.display_name ?? activeGroup?.label) ||
+        `分组 ${groupId}`,
+      platform: str(activeGroup?.platform) || "openai",
+      status: str(createRes.data?.status ?? createRes.data?.state) || "active",
+      usable: true,
+    },
   }
 }
 
@@ -507,6 +581,7 @@ async function resolvePanelApiKey(
     autoCreate = true,
     preferredKeyId = "",
     preferredKeyName = "",
+    preferredGroupId = 0,
     allowSingle = true,
     signal,
     fetchImpl = fetch,
@@ -544,12 +619,20 @@ async function resolvePanelApiKey(
   })
   let selected = matched.key
   let created = false
+  let createError = ""
 
   if (!selected && !matched.preferredRequested && autoCreate && matched.usable.length === 0) {
-    try {
-      selected = await createPanelApiKey(panelBase, token, { signal, fetchImpl })
-      created = Boolean(selected)
-    } catch {}
+    const createdRes = await createPanelApiKey(panelBase, token, {
+      signal,
+      fetchImpl,
+      preferredGroupId: Number(preferredGroupId) || 0,
+    }).catch((err) => ({ ok: false, message: String(err?.message ?? err) }))
+    if (createdRes?.ok && createdRes.key) {
+      selected = createdRes.key
+      created = true
+    } else {
+      createError = createdRes?.message || "自动创建 API 密钥失败"
+    }
   }
 
   const allKeys = selected && !listed.keys.includes(selected) ? [...listed.keys, selected] : listed.keys
@@ -564,6 +647,8 @@ async function resolvePanelApiKey(
     needsSelection: !selected && matched.usable.length > 1,
     missingPreferred: !selected && matched.missingPreferred,
     created,
+    createFailed: Boolean(createError && !selected),
+    createError,
   }
 }
 
@@ -835,6 +920,8 @@ export const _internal = {
   listPanelApiKeys,
   resolvePanelApiKey,
   createPanelApiKey,
+  isCodexGroup,
+  pickCodexGroup,
   refreshPanelSession,
   buildUpdatedAuth,
   panelApiKeyMetadata,
@@ -930,17 +1017,17 @@ export const JarvisAiPlugin = async (input, options = {}) => {
         },
         {
           key: "autoCreateKey",
-          label: "无可用 API 密钥时自动创建",
+          label: "添加账号时自动创建 API 密钥",
           description:
-            "登录时读取账号已有密钥；有多把时由你选择，完全没有可用密钥时才在 Codex / GPT 分组创建一个。",
+            "登录成功后读取账号已有密钥；没有可用密钥时，自动在 Codex(GPT) / OpenAI 分组创建一把并立即启用。有多把不同密钥时仍由你选择。",
           default: true,
           labels: {
-            zh: "无可用 API 密钥时自动创建",
-            en: "Create an API key only when none is available",
+            zh: "添加账号时自动创建 API 密钥",
+            en: "Auto-create an API key when adding an account",
           },
           descriptions: {
-            zh: "登录时读取账号已有密钥；有多把时由你选择，完全没有可用密钥时才在 Codex / GPT 分组创建一个。",
-            en: "Read existing account keys on sign-in. Multiple keys are selected by the user; a new key is created in a Codex/GPT group only when none is available.",
+            zh: "登录成功后读取账号已有密钥；没有可用密钥时，自动在 Codex(GPT) / OpenAI 分组创建一把并立即启用。有多把不同密钥时仍由你选择。",
+            en: "After sign-in, read the account's existing keys. If none is usable, create one in the Codex(GPT)/OpenAI group automatically and start using it. When several keys exist, the user still chooses.",
           },
         },
       ],
@@ -985,9 +1072,13 @@ export const JarvisAiPlugin = async (input, options = {}) => {
             autoCreate: shouldAutoCreateKey(),
             preferredKeyId: str(auth?.metadata?.apiKeyId),
             preferredKeyName: str(auth?.metadata?.apiKeyName),
+            preferredGroupId: Number(auth?.metadata?.groupId) || 0,
           })
           apiKey = resolved.apiKey
           keyMetadata = panelResolutionMetadata(resolved)
+          if (!apiKey && resolved.createFailed) {
+            throw new Error(`会话已续期，但自动创建 API 密钥失败：${resolved.createError}`)
+          }
         }
 
         return {
@@ -1065,6 +1156,13 @@ export const JarvisAiPlugin = async (input, options = {}) => {
                       preferredKeyId: selectedKey,
                       signal,
                     })
+                  }
+
+                  if (!resolved.apiKey && resolved.createFailed) {
+                    return {
+                      type: "failed",
+                      error: `登录成功，但自动创建 API 密钥失败：${resolved.createError}`,
+                    }
                   }
 
                   return {
@@ -1234,6 +1332,12 @@ export const JarvisAiPlugin = async (input, options = {}) => {
                   error: "该账号有多把可用 API 密钥，请重新登录并在下拉框中选择用于模型的密钥。",
                 }
               }
+              if (!resolved.apiKey && resolved.createFailed) {
+                return {
+                  type: "failed",
+                  error: `登录成功，但自动创建 API 密钥失败：${resolved.createError}`,
+                }
+              }
               manualKey = resolved.apiKey
               keyMetadata = panelResolutionMetadata(resolved)
             }
@@ -1296,6 +1400,7 @@ export const JarvisAiPlugin = async (input, options = {}) => {
             autoCreate: shouldAutoCreateKey(),
             preferredKeyId: str(auth?.metadata?.apiKeyId),
             preferredKeyName: str(auth?.metadata?.apiKeyName),
+            preferredGroupId: Number(auth?.metadata?.groupId) || 0,
           })
           if (resolved.missingPreferred) {
             throw Object.assign(
@@ -1315,6 +1420,9 @@ export const JarvisAiPlugin = async (input, options = {}) => {
               { status: 401 },
             )
           }
+          if (!resolved.apiKey && resolved.createFailed) {
+            throw Object.assign(new Error(resolved.createError), { status: 502 })
+          }
           if (resolved.apiKey) {
             key = resolved.apiKey
             await persistAuth(input, auth, panelResolutionMetadata(resolved))
@@ -1326,7 +1434,9 @@ export const JarvisAiPlugin = async (input, options = {}) => {
           async fetch(reqInput, init = {}) {
             if (!key) {
               throw Object.assign(
-                new Error("该账号尚未配置 API 密钥，请先在面板创建密钥或启用自动创建。"),
+                new Error(
+                  "该账号尚未配置 API 密钥：站点没有可用的 Codex 分组，或自动创建被关闭。请在面板手动创建密钥后再试。",
+                ),
                 { status: 401 },
               )
             }
