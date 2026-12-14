@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import { resolve, dirname } from "node:path"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import * as mod from "../index.mjs"
@@ -10,6 +11,8 @@ import {
   browserApiKeyPickerExpression,
   browserArgs,
   chooseBrowserApiKey,
+  findBrowser,
+  playwrightChromiumCandidates,
   waitForBrowserSession,
 } from "../browser.mjs"
 
@@ -1042,6 +1045,33 @@ test("browser sign-in declares that the plugin controls the browser", async () =
   const plugin = await JarvisAiPlugin(makeMockInput())
   assert.equal(plugin.auth.methods[0].type, "oauth")
   assert.equal(plugin.auth.methods[0].browserMode, "plugin")
+})
+
+test("findBrowser uses a browser named by the environment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jarvisai-browser-"))
+  const exe = join(dir, "custom-chrome")
+  writeFileSync(exe, "")
+  assert.equal(findBrowser("darwin", { JARVISAI_BROWSER: exe, HOME: "/nonexistent" }), exe)
+})
+
+test("playwrightChromiumCandidates finds the cached Chrome for Testing", () => {
+  const root = mkdtempSync(join(tmpdir(), "jarvisai-pw-"))
+  const exe = join(
+    root,
+    "chromium-1234",
+    "chrome-mac-arm64",
+    "Google Chrome for Testing.app",
+    "Contents",
+    "MacOS",
+    "Google Chrome for Testing",
+  )
+  mkdirSync(dirname(exe), { recursive: true })
+  writeFileSync(exe, "")
+  const candidates = playwrightChromiumCandidates(
+    { HOME: "/nonexistent", PLAYWRIGHT_BROWSERS_PATH: root },
+    "darwin",
+  )
+  assert.ok(candidates.includes(exe))
 })
 
 test("browserArgs targets a dedicated profile and debugging port", () => {

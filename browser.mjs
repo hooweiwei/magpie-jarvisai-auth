@@ -5,7 +5,7 @@
 // 插件安全读取本地回环调试端口的 localStorage 凭据后立即关闭临时浏览器并清理目录。
 
 import { spawn } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -47,6 +47,60 @@ export function browserProfileDir(env = process.env, platform = process.platform
   )
 }
 
+// Playwright keeps its own Chromium ("Google Chrome for Testing") in a cache
+// directory. Many machines have one even when no regular Chrome / Edge is
+// installed, so it is a useful last resort for the browser sign-in.
+export function playwrightChromiumCandidates(env = process.env, platform = process.platform) {
+  const roots = []
+  if (env.PLAYWRIGHT_BROWSERS_PATH) roots.push(env.PLAYWRIGHT_BROWSERS_PATH)
+  const home = env.HOME || ""
+  if (platform === "darwin") roots.push(join(home, "Library", "Caches", "ms-playwright"))
+  else if (platform === "win32") roots.push(join(env.LOCALAPPDATA || "", "ms-playwright"))
+  else roots.push(join(env.XDG_CACHE_HOME || join(home, ".cache"), "ms-playwright"))
+
+  const candidates = []
+  for (const root of roots.filter(Boolean)) {
+    let entries = []
+    try {
+      entries = readdirSync(root)
+    } catch {
+      continue
+    }
+    const builds = entries
+      .filter((entry) => /^chromium-\d+$/.test(entry))
+      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]))
+    for (const build of builds) {
+      const base = join(root, build)
+      if (platform === "darwin") {
+        candidates.push(
+          join(
+            base,
+            "chrome-mac-arm64",
+            "Google Chrome for Testing.app",
+            "Contents",
+            "MacOS",
+            "Google Chrome for Testing",
+          ),
+          join(
+            base,
+            "chrome-mac-x64",
+            "Google Chrome for Testing.app",
+            "Contents",
+            "MacOS",
+            "Google Chrome for Testing",
+          ),
+          join(base, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+        )
+      } else if (platform === "win32") {
+        candidates.push(join(base, "chrome-win", "chrome.exe"))
+      } else {
+        candidates.push(join(base, "chrome-linux", "chrome"))
+      }
+    }
+  }
+  return candidates
+}
+
 export function findBrowser(platform = process.platform, env = process.env) {
   for (const key of ["JARVISAI_BROWSER", "MAGPIE_BROWSER"]) {
     const custom = env[key]
@@ -57,11 +111,17 @@ export function findBrowser(platform = process.platform, env = process.env) {
     platform === "darwin"
       ? [
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
           "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
           "/Applications/Chromium.app/Contents/MacOS/Chromium",
           "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+          "/Applications/Arc.app/Contents/MacOS/Arc",
+          "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi",
+          "/Applications/Opera.app/Contents/MacOS/Opera",
           join(home, "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
           join(home, "Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+          join(home, "Applications/Chromium.app/Contents/MacOS/Chromium"),
+          join(home, "Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
         ]
       : platform === "win32"
         ? [
@@ -73,6 +133,8 @@ export function findBrowser(platform = process.platform, env = process.env) {
             join(env.LOCALAPPDATA || "", "Microsoft/Edge/Application/msedge.exe"),
             join(env.PROGRAMFILES || "", "BraveSoftware/Brave-Browser/Application/brave.exe"),
             join(env.LOCALAPPDATA || "", "BraveSoftware/Brave-Browser/Application/brave.exe"),
+            join(env.LOCALAPPDATA || "", "Vivaldi/Application/vivaldi.exe"),
+            join(env.LOCALAPPDATA || "", "Programs/Arc/Arc.exe"),
           ]
         : [
             "/usr/bin/google-chrome",
@@ -82,7 +144,9 @@ export function findBrowser(platform = process.platform, env = process.env) {
             "/usr/bin/chromium-browser",
             "/snap/bin/chromium",
             "/usr/bin/brave-browser",
+            "/usr/bin/vivaldi",
           ]
+  candidates.push(...playwrightChromiumCandidates(env, platform))
   return candidates.find((candidate) => candidate && existsSync(candidate)) ?? ""
 }
 
@@ -433,7 +497,7 @@ export async function openBrowserSession(
   const browser = findBrowser()
   if (!browser) {
     throw new Error(
-      "未找到 Chrome / Edge 浏览器；请设置环境变量 JARVISAI_BROWSER 或改用「网页令牌」方式登录",
+      "未找到 Chrome / Edge / Chromium 等基于 Chromium 的浏览器；请安装 Chrome，或设置环境变量 JARVISAI_BROWSER 指向浏览器可执行文件，或改用「网页令牌」方式登录",
     )
   }
 
