@@ -1,0 +1,53 @@
+{
+  "name": "magpie-plugin-jarvisai",
+  "version": "0.1.0",
+  "description": "贾维斯公益站（jarvisai.to）独立 Magpie / Agent2API 提供商插件：浏览器与网页令牌登录、API 密钥选择、多账号、余额与用量、每日签到与自动开补给箱、Codex Responses 网关",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "browser.mjs",
+    "icon.svg",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "agent2api",
+    "opencode",
+    "opencode-plugin",
+    "jarvisai",
+    "jarvis",
+    "checkin"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sudojia/magpie-plugin-jarvisai.git"
+  },
+  "homepage": "https://github.com/sudojia/magpie-plugin-jarvisai#readme",
+  "bugs": {
+    "url": "https://github.com/sudojia/magpie-plugin-jarvisai/issues"
+  },
+  "scripts": {
+    "test": "node --test test/jarvisai.test.mjs"
+  },
+  "magpie": {
+    "name": "贾维斯公益站",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiBmaWxsPSJub25lIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmciIHgxPSIxMCIgeTE9IjYiIHgyPSIxMTgiIHkyPSIxMjIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agc3RvcC1jb2xvcj0iIzE0MTAwYSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwNTA1MDYiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImdvbGQiIHgxPSIyMCIgeTE9IjE4IiB4Mj0iMTA4IiB5Mj0iMTEwIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIHN0b3AtY29sb3I9IiNmZmRmOGEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIwLjU1IiBzdG9wLWNvbG9yPSIjZThiNTRhIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2M4MTAyZSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0idXJsKCNiZykiLz4KICA8cmVjdCB4PSIzIiB5PSIzIiB3aWR0aD0iMTIyIiBoZWlnaHQ9IjEyMiIgcng9IjI1IiBzdHJva2U9IiMzYTJkMjIiIHN0cm9rZS13aWR0aD0iMiIvPgogIDxjaXJjbGUgY3g9IjY0IiBjeT0iNjQiIHI9IjMwIiBzdHJva2U9InVybCgjZ29sZCkiIHN0cm9rZS13aWR0aD0iNyIvPgogIDxjaXJjbGUgY3g9IjY0IiBjeT0iNjQiIHI9IjE1IiBmaWxsPSIjN2VlOGZmIiBvcGFjaXR5PSIwLjkiLz4KICA8cGF0aCBkPSJNMjAgMTA2aDg4IiBzdHJva2U9IiNlOGI1NGEiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo=",
+    "summary": {
+      "zh": "贾维斯公益站（jarvisai.to）独立插件：浏览器与网页令牌登录、账号 API 密钥选择、多账号、余额与 Astra 每日额度、每日签到与自动开补给箱、Codex Responses 网关。",
+      "en": "JarvisAI (jarvisai.to) standalone plugin with browser and web-token sign-in, selectable account API keys, multi-account support, balance and Astra daily quota, daily check-in with automatic supply-box opening, and Codex Responses gateway."
+    },
+    "maxConcurrency": 4,
+    "options": {
+      "panelUrl": "https://jarvisai.to",
+      "baseUrl": "https://jarvisai.to/v1",
+      "openBoxes": true,
+      "autoCreateKey": true
+    }
+  }
+}
