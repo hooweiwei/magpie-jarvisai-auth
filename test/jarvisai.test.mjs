@@ -43,6 +43,12 @@ function makeMockInput(saved = [], options = {}) {
   }
 }
 
+async function runCodeSignIn(method, code, meta) {
+  const flow = await method.authorize(undefined, meta)
+  assert.equal(flow.method, "code")
+  return await flow.callback(code, meta)
+}
+
 // ---------------- manifest / export contract ----------------
 
 test("manifest and module exports satisfy Agent2API / Magpie loader contract", () => {
@@ -87,13 +93,12 @@ test("plugin exposes gateway config, seeded models and auth options", async () =
 
   assert.deepEqual(
     plugin.auth.options.map((item) => item.key),
-    ["openBoxes", "autoCreateKey"],
+    ["openBoxes", "autoCreateKey", "useDefaultBrowser"],
   )
   assert.equal(plugin.auth.options[0].default, true)
   assert.equal(plugin.auth.methods.length, 3)
   assert.equal(plugin.auth.methods[0].type, "oauth")
-  assert.equal(plugin.auth.methods[0].browserMode, "plugin")
-  assert.equal(plugin.auth.methods[1].type, "api")
+  assert.equal(plugin.auth.methods[1].type, "oauth")
   assert.equal(plugin.auth.methods[2].placeholder, "sk-...")
 })
 
@@ -255,9 +260,12 @@ test("web token sign-in verifies /auth/me and resolves an existing API key", asy
 
   const plugin = await JarvisAiPlugin(makeMockInput())
   const webMethod = plugin.auth.methods[1]
-  const res = await webMethod.authorize({ accessToken: "jwt-token-1", refreshToken: "rt-1" })
+  const res = await runCodeSignIn(
+    webMethod,
+    '{"auth_token":"jwt-token-1","refresh_token":"rt-1"}',
+  )
   assert.equal(res.type, "success")
-  assert.equal(res.key, "sk-existing-123")
+  assert.equal(res.access, "sk-existing-123")
   assert.equal(res.uid, "42")
   assert.equal(res.email, "user@example.com")
   assert.equal(res.name, "garvey")
@@ -277,7 +285,7 @@ test("web token sign-in verifies /auth/me and resolves an existing API key", asy
   assert.equal(Object.hasOwn(res.metadata.availableApiKeys[0], "key"), false)
 })
 
-test("web token sign-in refuses to guess when multiple keys exist", async (t) => {
+test("web token sign-in picks the Codex key when several keys exist", async (t) => {
   const origFetch = globalThis.fetch
   t.after(() => {
     globalThis.fetch = origFetch
@@ -298,19 +306,20 @@ test("web token sign-in refuses to guess when multiple keys exist", async (t) =>
 
   const plugin = await JarvisAiPlugin(makeMockInput())
   const webMethod = plugin.auth.methods[1]
-  const prompt = await webMethod.ask({ accessToken: "jwt-token-1" })
-  assert.equal(prompt.key, "apiKeyId")
-  assert.equal(prompt.type, "select")
-  assert.deepEqual(prompt.options.map((item) => item.value), ["11", "22"])
-  assert.match(prompt.options[1].label, /Codex\(GPT\)/)
 
-  const ambiguous = await webMethod.authorize({ accessToken: "jwt-token-1" })
+  const picked = await runCodeSignIn(webMethod, "jwt-token-1")
+  assert.equal(picked.type, "success")
+  assert.equal(picked.access, "sk-codex-secret")
+
+  // 两把密钥都属于 Codex 分组时无法判断该用哪一把，必须让用户显式指定。
+  keys[0].group_name = "Codex(GPT)"
+  const ambiguous = await runCodeSignIn(webMethod, "jwt-token-1")
   assert.equal(ambiguous.type, "failed")
   assert.match(ambiguous.error, /多把可用 API 密钥/)
 
-  const res = await webMethod.authorize({ accessToken: "jwt-token-1", apiKeyId: "22" })
-  assert.equal(res.type, "success")
-  assert.equal(res.key, "sk-codex-secret")
+  const explicit = await runCodeSignIn(webMethod, '{"auth_token":"jwt-token-1","api_key":"sk-images-secret"}')
+  assert.equal(explicit.type, "success")
+  assert.equal(explicit.access, "sk-images-secret")
 })
 
 test("web token sign-in retries with refresh_token when the token expired", async (t) => {
@@ -345,10 +354,10 @@ test("web token sign-in retries with refresh_token when the token expired", asyn
   }
 
   const plugin = await JarvisAiPlugin(makeMockInput())
-  const res = await plugin.auth.methods[1].authorize({
-    accessToken: "jwt-old",
-    refreshToken: "rt-old",
-  })
+  const res = await runCodeSignIn(
+    plugin.auth.methods[1],
+    '{"auth_token":"jwt-old","refresh_token":"rt-old"}',
+  )
   assert.equal(res.type, "success")
   assert.equal(res.metadata.panelToken, "jwt-new")
   assert.equal(res.metadata.refreshToken, "rt-new")
@@ -972,9 +981,9 @@ test("web token sign-in auto-creates a Codex key when none exists", async (t) =>
   }
 
   const plugin = await JarvisAiPlugin(makeMockInput())
-  const res = await plugin.auth.methods[1].authorize({ accessToken: "jwt-1" })
+  const res = await runCodeSignIn(plugin.auth.methods[1], "jwt-1")
   assert.equal(res.type, "success")
-  assert.equal(res.key, "sk-created-abc")
+  assert.equal(res.access, "sk-created-abc")
   assert.equal(createdWith.group_id, 3)
   assert.equal(res.metadata.apiKeyId, "77")
   assert.equal(res.metadata.groupId, 3)
@@ -998,7 +1007,7 @@ test("web token sign-in reports a clear error when auto-create cannot find a Cod
   }
 
   const plugin = await JarvisAiPlugin(makeMockInput())
-  const res = await plugin.auth.methods[1].authorize({ accessToken: "jwt-1" })
+  const res = await runCodeSignIn(plugin.auth.methods[1], "jwt-1")
   assert.equal(res.type, "failed")
   assert.match(res.error, /自动创建 API 密钥失败/)
   assert.match(res.error, /没有.*Codex/)
@@ -1041,10 +1050,26 @@ test("loader self-heals a saved account that has no API key yet", async (t) => {
 
 // ---------------- browser ----------------
 
-test("browser sign-in declares that the plugin controls the browser", async () => {
+test("browser sign-in is an oauth method with its own authorize", async () => {
   const plugin = await JarvisAiPlugin(makeMockInput())
   assert.equal(plugin.auth.methods[0].type, "oauth")
-  assert.equal(plugin.auth.methods[0].browserMode, "plugin")
+  assert.equal(typeof plugin.auth.methods[0].authorize, "function")
+})
+
+test("browser sign-in opens the default browser and asks for the token", async () => {
+  const plugin = await JarvisAiPlugin(makeMockInput())
+  const flow = await plugin.auth.methods[0].authorize()
+  assert.equal(flow.url, "https://jarvisai.to/login")
+  assert.equal(flow.method, "code")
+  assert.equal(flow.opened, undefined)
+})
+
+test("web token sign-in shows a code field without opening a browser", async () => {
+  const plugin = await JarvisAiPlugin(makeMockInput())
+  const flow = await plugin.auth.methods[1].authorize()
+  assert.equal(flow.method, "code")
+  assert.equal(flow.opened, true)
+  assert.equal(flow.url, "")
 })
 
 test("findBrowser uses a browser named by the environment", () => {

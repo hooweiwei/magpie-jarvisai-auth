@@ -957,6 +957,131 @@ export const JarvisAiPlugin = async (input, options = {}) => {
   }
   const shouldAutoCreateKey = () => option("autoCreateKey") !== false
   const shouldOpenBoxes = () => option("openBoxes") !== false
+  const shouldUseDefaultBrowser = () => option("useDefaultBrowser") !== false
+
+  // Shared tail of the token flows: validate the panel session, renew it when
+  // possible, then resolve the API key the account should use.
+  async function completePanelSignIn({
+    accessToken,
+    refreshToken = "",
+    manualKey = "",
+    preferredKeyId = "",
+    signal,
+  } = {}) {
+    let token = str(accessToken)
+    let refresh = str(refreshToken)
+    if (!token) return { type: "failed", error: "请输入有效的贾维斯公益站网页 auth_token" }
+
+    let profileRes = await fetchProfile(panelBase, token, signal)
+    if (profileRes.status === 401 && refresh) {
+      const renewed = await refreshPanelSession(panelBase, refresh, signal)
+      if (renewed.ok) {
+        token = renewed.accessToken
+        refresh = renewed.refreshToken
+        profileRes = await fetchProfile(panelBase, token, signal)
+      }
+    }
+    if (!profileRes.ok) {
+      return {
+        type: "failed",
+        error: `网页令牌无效或已过期：${profileRes.message || `HTTP ${profileRes.status}`}`,
+      }
+    }
+
+    const user = normalizeSessionUser(profileRes.data ?? {})
+    const expiresAt = jwtExpMs(token)
+
+    let key = str(manualKey)
+    let keyMetadata = {}
+    if (key) {
+      let listedKeys = []
+      try {
+        const listed = await listPanelApiKeys(panelBase, token, { signal })
+        if (listed.ok) listedKeys = listed.keys
+      } catch {}
+      const matchedKey = listedKeys.find((item) => item.key === key)
+      keyMetadata = panelApiKeyMetadata(
+        matchedKey || {
+          id: "",
+          name: "手动填写的 API 密钥",
+          key,
+          maskedKey: maskApiKey(key),
+          groupId: 0,
+          groupName: "",
+          status: "",
+          usable: key.startsWith("sk-"),
+        },
+        listedKeys,
+      )
+    } else {
+      let resolved = await resolvePanelApiKey(panelBase, token, {
+        autoCreate: shouldAutoCreateKey(),
+        preferredKeyId: str(preferredKeyId),
+        signal,
+      })
+      if (resolved.missingPreferred) {
+        return {
+          type: "failed",
+          error: "所选 API 密钥已不存在或已禁用，请重新登录并选择其他密钥。",
+        }
+      }
+      if (resolved.needsSelection) {
+        const choices = resolved.availableApiKeys || []
+        const codexChoices = choices.filter((item) => /codex|gpt/i.test(String(item.groupName)))
+        const picked = codexChoices.length === 1 ? codexChoices[0] : null
+        if (!picked) {
+          const list = choices
+            .map((item) => [item.name, item.groupName, item.maskedKey].filter(Boolean).join(" · "))
+            .join("；")
+          return {
+            type: "failed",
+            error: `该账号有多把可用 API 密钥，请粘贴带 api_key 的 JSON 或 Cookie 串来指定。可用密钥：${list}`,
+          }
+        }
+        resolved = await resolvePanelApiKey(panelBase, token, {
+          autoCreate: shouldAutoCreateKey(),
+          preferredKeyId: picked.id,
+          signal,
+        })
+      }
+      if (!resolved.apiKey && resolved.createFailed) {
+        return {
+          type: "failed",
+          error: `登录成功，但自动创建 API 密钥失败：${resolved.createError}`,
+        }
+      }
+      if (!resolved.apiKey) {
+        return {
+          type: "failed",
+          error: resolved.listError
+            ? `读取 API 密钥列表失败：${resolved.listError}`
+            : "该账号没有可用的 API 密钥，请在站点手动创建后重试。",
+        }
+      }
+      key = resolved.apiKey
+      keyMetadata = panelResolutionMetadata(resolved)
+    }
+
+    return {
+      type: "success",
+      access: key,
+      refresh,
+      expires: expiresAt,
+      ...(user.id ? { uid: user.id } : {}),
+      ...(user.email ? { email: user.email } : {}),
+      name: user.name,
+      accountId: user.email || (user.id ? `jarvisai-${user.id}` : user.name),
+      metadata: {
+        userId: user.id,
+        email: user.email,
+        username: user.username,
+        panelToken: token,
+        refreshToken: refresh,
+        tokenExpiresAt: expiresAt,
+        ...keyMetadata,
+      },
+    }
+  }
 
   async function runWithPanelRefresh(auth, fn) {
     let token = panelTokenOf(auth)
@@ -1030,6 +1155,21 @@ export const JarvisAiPlugin = async (input, options = {}) => {
             en: "After sign-in, read the account's existing keys. If none is usable, create one in the Codex(GPT)/OpenAI group automatically and start using it. When several keys exist, the user still chooses.",
           },
         },
+        {
+          key: "useDefaultBrowser",
+          label: "浏览器登录使用系统默认浏览器",
+          description:
+            "开启时在系统默认浏览器中打开登录页，再由你粘贴网页令牌；关闭时会启动一个独立的 Chromium 窗口并自动读取登录态。",
+          default: true,
+          labels: {
+            zh: "浏览器登录使用系统默认浏览器",
+            en: "Use the default browser for browser sign-in",
+          },
+          descriptions: {
+            zh: "开启时在系统默认浏览器中打开登录页，再由你粘贴网页令牌；关闭时会启动一个独立的 Chromium 窗口并自动读取登录态。",
+            en: "On: open the sign-in page in your default browser and paste the web token. Off: launch a dedicated Chromium window and read the session automatically.",
+          },
+        },
       ],
 
       same(a, b) {
@@ -1100,8 +1240,32 @@ export const JarvisAiPlugin = async (input, options = {}) => {
         {
           type: "oauth",
           label: "贾维斯公益站浏览器登录（支持自动签到）",
-          browserMode: "plugin",
           authorize: async (_inputs, ctx) => {
+            const signal = ctx?.signal
+            if (shouldUseDefaultBrowser()) {
+              return {
+                url: loginUrl,
+                instructions:
+                  "已在默认浏览器打开登录页。登录后按 F12 打开开发者工具，在 Application → Local Storage → https://jarvisai.to 中复制 auth_token（可连同 refresh_token），粘贴到下面。",
+                method: "code",
+                callback: async (code, meta, argSignal) => {
+                  const parsed = parseTokenInput(code)
+                  if (!parsed?.accessToken) {
+                    return {
+                      type: "failed",
+                      error:
+                        "未识别到 auth_token：请粘贴 auth_token 原文、含 auth_token 的 JSON 或 Cookie 串。",
+                    }
+                  }
+                  return await completePanelSignIn({
+                    accessToken: parsed.accessToken,
+                    refreshToken: parsed.refreshToken,
+                    manualKey: parsed.apiKey,
+                    signal: argSignal || meta?.signal || signal,
+                  })
+                },
+              }
+            }
             const session = await openBrowserSession(loginUrl, {
               targetPrefix: targetPrefixes,
             })
@@ -1197,167 +1361,31 @@ export const JarvisAiPlugin = async (input, options = {}) => {
           },
         },
         {
-          type: "api",
+          type: "oauth",
           label: "贾维斯公益站网页令牌（支持自动签到）",
-          prompts: [
-            {
-              type: "password",
-              key: "accessToken",
-              message: "网页 auth_token（或粘贴含 auth_token 的 JSON / Cookie 串）",
-              placeholder: "localStorage 中的 auth_token",
-            },
-            {
-              type: "password",
-              key: "refreshToken",
-              message: "refresh_token（可选，用于自动续期）",
-              placeholder: "localStorage 中的 refresh_token",
-              optional: true,
-            },
-            {
-              type: "password",
-              key: "apiKey",
-              message: "手动填写 API 密钥（可选；填写后优先使用）",
-              placeholder: "sk-...",
-              optional: true,
-            },
-          ],
-          async ask(inputs) {
-            const parsed = parseTokenInput(inputs?.accessToken)
-            let token = parsed?.accessToken
-            if (!token || str(inputs?.apiKey)) return null
-            try {
-              const listSignal = AbortSignal.timeout(5000)
-              let listed = await listPanelApiKeys(panelBase, token, { signal: listSignal })
-              if (!listed.ok && (listed.status === 401 || listed.status === 403)) {
-                const refreshToken = str(inputs?.refreshToken) || parsed.refreshToken
-                if (refreshToken) {
-                  const renewed = await refreshPanelSession(panelBase, refreshToken, listSignal)
-                  if (renewed.ok) {
-                    token = renewed.accessToken
-                    listed = await listPanelApiKeys(panelBase, token, { signal: listSignal })
+          authorize: async (_inputs, ctx) => {
+            const signal = ctx?.signal
+            return {
+              url: "",
+              opened: true,
+              instructions:
+                "粘贴 auth_token（也支持含 auth_token 的 JSON / Cookie 串）。获取方式：登录 https://jarvisai.to 后，在开发者工具 Application → Local Storage → https://jarvisai.to 中复制 auth_token。",
+              method: "code",
+              callback: async (code, meta, argSignal) => {
+                const parsed = parseTokenInput(code)
+                if (!parsed?.accessToken) {
+                  return {
+                    type: "failed",
+                    error:
+                      "未识别到 auth_token：请粘贴 auth_token 原文、含 auth_token 的 JSON 或 Cookie 串。",
                   }
                 }
-              }
-              if (!listed.ok) return null
-              const options = []
-              const seen = new Set()
-              for (const item of usablePanelApiKeys(listed.keys)) {
-                const value = item.id || item.name
-                if (!value || seen.has(value)) continue
-                seen.add(value)
-                options.push({
-                  value,
-                  label: [item.name, item.groupName, item.maskedKey].filter(Boolean).join(" · "),
+                return await completePanelSignIn({
+                  accessToken: parsed.accessToken,
+                  refreshToken: parsed.refreshToken,
+                  manualKey: parsed.apiKey,
+                  signal: argSignal || meta?.signal || signal,
                 })
-              }
-              if (!options.length) return null
-              const previous = str(inputs?.apiKeyId)
-              const preferred = options.find((option) => option.value === previous)?.value
-              return {
-                key: "apiKeyId",
-                type: "select",
-                label: "选择用于模型列表与对话的 API 密钥",
-                options,
-                default: preferred || (options.length === 1 ? options[0].value : undefined),
-              }
-            } catch {
-              return null
-            }
-          },
-          authorize: async (inputs, ctx) => {
-            const parsed = parseTokenInput(inputs?.accessToken)
-            if (!parsed?.accessToken) {
-              return { type: "failed", error: "请输入有效的贾维斯公益站网页 auth_token" }
-            }
-            let accessToken = parsed.accessToken
-            let refreshToken = str(inputs?.refreshToken) || parsed.refreshToken
-            let manualKey = str(inputs?.apiKey) || parsed.apiKey
-            const signal = ctx?.signal
-
-            let profileRes = await fetchProfile(panelBase, accessToken, signal)
-            if (profileRes.status === 401 && refreshToken) {
-              const renewed = await refreshPanelSession(panelBase, refreshToken, signal)
-              if (renewed.ok) {
-                accessToken = renewed.accessToken
-                refreshToken = renewed.refreshToken
-                profileRes = await fetchProfile(panelBase, accessToken, signal)
-              }
-            }
-            if (!profileRes.ok) {
-              return {
-                type: "failed",
-                error: `网页令牌无效或已过期：${profileRes.message || `HTTP ${profileRes.status}`}`,
-              }
-            }
-
-            const user = normalizeSessionUser(profileRes.data ?? {})
-            const expiresAt = parsed.expiresAt || jwtExpMs(accessToken)
-
-            let keyMetadata = {}
-            if (manualKey) {
-              let listedKeys = []
-              try {
-                const listed = await listPanelApiKeys(panelBase, accessToken, { signal })
-                if (listed.ok) listedKeys = listed.keys
-              } catch {}
-              const matchedKey = listedKeys.find((item) => item.key === manualKey)
-              keyMetadata = panelApiKeyMetadata(
-                matchedKey || {
-                  id: "",
-                  name: "手动填写的 API 密钥",
-                  key: manualKey,
-                  maskedKey: maskApiKey(manualKey),
-                  groupId: 0,
-                  groupName: "",
-                  status: "",
-                  usable: manualKey.startsWith("sk-"),
-                },
-                listedKeys,
-              )
-            } else {
-              const resolved = await resolvePanelApiKey(panelBase, accessToken, {
-                autoCreate: shouldAutoCreateKey(),
-                preferredKeyId: str(inputs?.apiKeyId),
-                signal,
-              })
-              if (resolved.missingPreferred) {
-                return {
-                  type: "failed",
-                  error: "所选 API 密钥已不存在或已禁用，请重新登录并选择其他密钥。",
-                }
-              }
-              if (resolved.needsSelection) {
-                return {
-                  type: "failed",
-                  error: "该账号有多把可用 API 密钥，请重新登录并在下拉框中选择用于模型的密钥。",
-                }
-              }
-              if (!resolved.apiKey && resolved.createFailed) {
-                return {
-                  type: "failed",
-                  error: `登录成功，但自动创建 API 密钥失败：${resolved.createError}`,
-                }
-              }
-              manualKey = resolved.apiKey
-              keyMetadata = panelResolutionMetadata(resolved)
-            }
-
-            return {
-              type: "success",
-              key: manualKey,
-              ...(user.id ? { uid: user.id } : {}),
-              ...(user.email ? { email: user.email } : {}),
-              name: user.name,
-              accountId: user.email || (user.id ? `jarvisai-${user.id}` : user.name),
-              metadata: {
-                userId: user.id,
-                email: user.email,
-                username: user.username,
-                accessToken,
-                panelToken: accessToken,
-                refreshToken,
-                tokenExpiresAt: expiresAt,
-                ...keyMetadata,
               },
             }
           },

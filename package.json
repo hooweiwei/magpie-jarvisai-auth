@@ -47,7 +47,8 @@
       "panelUrl": "https://jarvisai.to",
       "baseUrl": "https://jarvisai.to/v1",
       "openBoxes": true,
-      "autoCreateKey": true
+      "autoCreateKey": true,
+      "useDefaultBrowser": true
     }
   }
 }
