@@ -14,13 +14,13 @@
 在 Agent2API 的「提供商插件」搜索 **贾维斯公益站** 安装，或使用 GitHub 仓库地址安装：
 
 ```text
-hooweiwei/magpie-plugin-jarvisai
+hooweiwei/magpie-jarvisai-auth
 ```
 
 也可粘贴完整地址：
 
 ```text
-https://github.com/hooweiwei/magpie-plugin-jarvisai
+https://github.com/hooweiwei/magpie-jarvisai-auth
 ```
 
 本地开发时可直接导入本目录，无需打包。

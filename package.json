@@ -26,11 +26,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hooweiwei/magpie-plugin-jarvisai.git"
+    "url": "git+https://github.com/hooweiwei/magpie-jarvisai-auth.git"
   },
-  "homepage": "https://github.com/hooweiwei/magpie-plugin-jarvisai#readme",
+  "homepage": "https://github.com/hooweiwei/magpie-jarvisai-auth#readme",
   "bugs": {
-    "url": "https://github.com/hooweiwei/magpie-plugin-jarvisai/issues"
+    "url": "https://github.com/hooweiwei/magpie-jarvisai-auth/issues"
   },
   "scripts": {
     "test": "node --test test/jarvisai.test.mjs"
